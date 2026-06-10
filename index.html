@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google Map Sprite Sheet Router Animator</title>
+    
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+    <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background-color: #f4f6f9; }
+        #map { position: absolute; top: 0; bottom: 0; right: 0; left: 340px; transition: left 0.3s ease; }
+        body.sidebar-collapsed #map { left: 0; }
+        
+        .control-panel {
+            position: absolute; top: 0; bottom: 0; left: 0; width: 340px;
+            background: #ffffff; box-shadow: 4px 0 24px rgba(0,0,0,0.1);
+            z-index: 10; display: flex; flex-direction: column;
+            transition: transform 0.3s ease;
+        }
+        body.sidebar-collapsed .control-panel { transform: translateX(-340px); }
+        
+        .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #eef2f5; }
+        .panel-header h2 { font-size: 16px; font-weight: 700; margin: 0; color: #1a1f36; }
+        
+        .panel-body { padding: 20px; display: flex; flex-direction: column; flex: 1; overflow-y: auto; gap: 16px; }
+        .input-block { position: relative; display: flex; flex-direction: column; gap: 6px; }
+        label { font-size: 11px; font-weight: 700; color: #4f5b66; letter-spacing: 0.5px; text-transform: uppercase; }
+        
+        .location-input-row { display: flex; gap: 8px; align-items: center; }
+        input[type="text"], input[type="number"] {
+            width: 100%; padding: 10px 14px; border: 1px solid #dcdfe6;
+            border-radius: 8px; font-size: 14px; color: #303133; outline: none; box-sizing: border-box;
+        }
+        input[type="text"]:focus, input[type="number"]:focus { border-color: #4285F4; }
+
+        .btn-circle {
+            background: #f1f3f4; border: 1px solid #dcdfe6; font-size: 18px;
+            width: 38px; height: 38px; min-width: 38px; border-radius: 8px; cursor: pointer;
+            display: flex; align-items: center; justify-content: center; color: #606266;
+        }
+        .btn-add-stop { background: #e8f0fe; color: #4285F4; border: 1px dashed #4285F4; width: 100%; font-weight: 600; font-size: 13px; }
+
+        .autocomplete-dropdown {
+            position: absolute; top: 100%; left: 0; width: 100%; background: #ffffff;
+            border: 1px solid #dcdfe6; border-top: none; border-radius: 0 0 8px 8px;
+            max-height: 180px; overflow-y: auto; z-index: 100; box-shadow: 0 8px 16px rgba(0,0,0,0.1); display: none;
+        }
+        .autocomplete-item { padding: 10px 14px; font-size: 13px; cursor: pointer; color: #606266; border-bottom: 1px solid #f2f6fc; }
+        .autocomplete-item:hover { background: #f5f7fa; color: #4285F4; }
+        
+        .range-container { display: flex; flex-direction: column; gap: 4px; }
+        .range-metrics { display: flex; justify-content: space-between; font-size: 12px; color: #909399; }
+        input[type="range"] { width: 100%; margin: 8px 0; cursor: pointer; }
+
+        .action-button { width: 100%; border: none; padding: 12px; font-size: 14px; border-radius: 8px; cursor: pointer; font-weight: 600; box-sizing: border-box; }
+        #btn-search { background: #4285F4; color: #ffffff; }
+        #btn-animate { background: #13ce66; color: #ffffff; display: none; }
+        #btn-pause { background: #f7ba2a; color: #ffffff; display: none; }
+
+        .legs-wrapper { margin-top: 8px; display: flex; flex-direction: column; gap: 10px; }
+        .leg-card { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fafafa; }
+        .leg-title { font-weight: 600; font-size: 13px; color: #303133; margin-bottom: 4px; }
+        .leg-info { font-size: 12px; color: #909399; }
+
+        .toggle-panel-btn {
+            position: absolute; top: 16px; left: 356px; z-index: 100;
+            background: #ffffff; border: none; padding: 10px 14px; border-radius: 6px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.15); cursor: pointer; font-size: 14px; font-weight: 600; transition: left 0.3s ease;
+        }
+        body.sidebar-collapsed .toggle-panel-btn { left: 16px; }
+        .odometer-badge { position: absolute; top: 16px; right: 16px; z-index: 10; background: rgba(30, 31, 38, 0.9); color: #ffffff; padding: 10px 18px; border-radius: 20px; font-size: 15px; font-weight: 700; display: none; }
+        .custom-pin-node { font-size: 28px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3)); }
+
+        /* Sized to a clean square since the frames in this asset are square boxes */
+        #sprite-vehicle-marker {
+            width: 64px;
+            height: 64px;
+            will-change: transform;
+        }
+    </style>
+</head>
+<body>
+
+<button class="toggle-panel-btn" id="sidebar-toggle">☰ Toggle Panel</button>
+<div class="odometer-badge" id="odometer">Distance: <span id="odometer-val" style="color: #4285F4;">0.0</span> km</div>
+
+<div class="control-panel" id="sidebar">
+    <div class="panel-header">
+        <h2>Custom Sprite Vehicle Engine</h2>
+    </div>
+    <div class="panel-body">
+        <div class="input-block">
+            <label>Start Location</label>
+            <input type="text" id="input-start" placeholder="Enter departure city..." autocomplete="off" value="Chennai">
+            <div class="autocomplete-dropdown" id="drop-start"></div>
+        </div>
+        
+        <div class="input-block">
+            <label>Waypoints / Stops</label>
+            <div id="stops-container"></div>
+            <button class="btn-circle btn-add-stop" id="btn-add-stop-row">+ Add Stop Node</button>
+        </div>
+        
+        <div class="input-block">
+            <label>Destination Location</label>
+            <input type="text" id="input-end" placeholder="Enter terminal address..." autocomplete="off" value="Coimbatore">
+            <div class="autocomplete-dropdown" id="drop-end"></div>
+        </div>
+
+        <div class="input-block">
+            <label>Stop Delay (Seconds)</label>
+            <input type="number" id="input-delay" value="3" min="0">
+        </div>
+
+        <div class="range-container">
+            <div class="range-metrics">
+                <label>Vehicle Velocity</label>
+                <span id="label-speed" style="color: #4285F4; font-weight:600;">50 km/s</span>
+            </div>
+            <input type="range" id="slider-speed" min="10" max="150" step="10" value="50">
+        </div>
+
+        <div class="range-container">
+            <div class="range-metrics">
+                <label>Dynamic Camera Zoom</label>
+                <span id="label-zoom" style="color: #13ce66; font-weight:600;">12.0</span>
+            </div>
+            <input type="range" id="slider-zoom" min="6" max="16" step="0.5" value="12">
+        </div>
+
+        <button id="btn-search" class="action-button">Calculate Trajectory 🔍</button>
+        <button id="btn-animate" class="action-button">Start Journey 🚗</button>
+        <button id="btn-pause" class="action-button">Pause Animation ⏸️</button>
+        
+        <div class="legs-wrapper" id="legs-container"></div>
+    </div>
+</div>
+
+<div id="map"></div>
+
+<script>
+    let calculatedLineCoordinates = [];
+    let completeRouteGeoObject = null;
+    let mainAnimationFrameId = null;
+    let markersArray = [];
+    let intermediateMilestones = [];
+    
+    let isPlayAnimationRunning = false;
+    let isSystemPaused = false;
+    let stopNodePauseActive = false;
+    
+    let currentVelocityKps = 50; 
+    let mapCameraZoomTarget = 12.0;
+    let runDistanceAccumulator = 0;
+    let maxPathDistanceLimit = 0;
+
+    let originCoordinatesCache = null;
+    let terminalCoordinatesCache = null;
+    let incrementalStopCounter = 0;
+    let dynamicStopsGeocodingRegistry = {};
+
+    // HTML5 Canvas Setup (1:1 square ratio viewport)
+    const vehicleCanvasElement = document.createElement('canvas');
+    vehicleCanvasElement.id = "sprite-vehicle-marker";
+    vehicleCanvasElement.width = 256;  
+    vehicleCanvasElement.height = 256; 
+    const canvasContext2D = vehicleCanvasElement.getContext('2d');
+
+    const vehicleSpriteSheetImage = new Image();
+    // Ensure your uploaded asset image is named exactly like this in your local folder
+    vehicleSpriteSheetImage.src = 'car_spritesheet.png'; 
+
+    // REPROGRAMMED: Corrected parameters explicitly matching your 19x19 grid structure
+    const SPRITE_COLUMNS = 19;
+    const SPRITE_ROWS = 19;
+    const TOTAL_FRAMES = 360; // 360 frames total (1 frame per degree)
+    
+    let singleFrameWidth = 0;
+    let singleFrameHeight = 0;
+
+    vehicleSpriteSheetImage.onload = () => {
+        singleFrameWidth = vehicleSpriteSheetImage.width / SPRITE_COLUMNS;
+        singleFrameHeight = vehicleSpriteSheetImage.height / SPRITE_ROWS;
+        updateVehicleSpriteFrame(0); 
+    };
+
+    let mapVehicleMarkerInstance = null;
+
+    document.getElementById('sidebar-toggle').addEventListener('click', () => {
+        document.body.classList.toggle('sidebar-collapsed');
+        setTimeout(() => map.resize(), 320);
+    });
+    document.getElementById('slider-speed').addEventListener('input', (e) => {
+        currentVelocityKps = parseInt(e.target.value);
+        document.getElementById('label-speed').innerText = `${currentVelocityKps} km/s`;
+    });
+    document.getElementById('slider-zoom').addEventListener('input', (e) => {
+        mapCameraZoomTarget = parseFloat(e.target.value);
+        document.getElementById('label-zoom').innerText = mapCameraZoomTarget.toFixed(1);
+    });
+
+    const map = new maplibregl.Map({
+        container: 'map',
+        style: {
+            'version': 8,
+            'sources': {
+                'vector-tiles-provider': {
+                    'type': 'raster',
+                    'tiles': ['https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}'],
+                    'tileSize': 256
+                }
+            },
+            'layers': [{ 'id': 'base-map-layer', 'type': 'raster', 'source': 'vector-tiles-provider' }]
+        },
+        center: [79.1378, 12.9165], zoom: 7, pitch: 0, bearing: 0
+    });
+
+    map.on('load', () => {
+        map.addSource('trajectory-source-line', { 'type': 'geojson', 'data': { 'type': 'Feature', 'geometry': { 'type': 'LineString', 'coordinates': [] } } });
+        map.addLayer({ 'id': 'trajectory-layer-render', 'type': 'line', 'source': 'trajectory-source-line', 'layout': { 'line-join': 'round', 'line-cap': 'round' }, 'paint': { 'line-color': '#1a73e8', 'line-width': 6 } });
+    });
+
+    // REPROGRAMMED: Slicing routine mapping heading directly to the 19x19 frame indices
+    function updateVehicleSpriteFrame(headingDegrees) {
+        if (!singleFrameWidth || !singleFrameHeight) return;
+
+        // Normalize map bearing angles to clean integers between 0 and 359
+        let normalizedAngle = Math.floor(headingDegrees);
+        normalizedAngle = (normalizedAngle % 360 + 360) % 360;
+
+        // Since there are 360 frames total, 1 degree maps perfectly to 1 frame index
+        let matchedFrameIndex = normalizedAngle % TOTAL_FRAMES;
+
+        // Locate coordinates within the 19-column sheet system
+        const targetColumnIndex = matchedFrameIndex % SPRITE_COLUMNS;
+        const targetRowIndex = Math.floor(matchedFrameIndex / SPRITE_COLUMNS);
+
+        const sourceX = targetColumnIndex * singleFrameWidth;
+        const sourceY = targetRowIndex * singleFrameHeight;
+
+        canvasContext2D.clearRect(0, 0, 256, 256);
+        canvasContext2D.drawImage(
+            vehicleSpriteSheetImage,
+            sourceX, sourceY, singleFrameWidth, singleFrameHeight, 
+            0, 0, 256, 256                                            
+        );
+    }
+
+    function initializeGeocodingField(domInputElement, domDropdownContainer, executionSelectionCallback) {
+        let executionThrottleTimer;
+        domInputElement.addEventListener('input', (e) => {
+            clearTimeout(executionThrottleTimer);
+            const stringQuery = e.target.value.trim();
+            if (stringQuery.length < 3) { domDropdownContainer.style.display = 'none'; return; }
+
+            executionThrottleTimer = setTimeout(async () => {
+                const networkUrlRequest = `https://photon.komoot.io/api/?q=${encodeURIComponent(stringQuery)}&limit=5`;
+                try {
+                    const response = await fetch(networkUrlRequest);
+                    const responseObj = await response.json();
+                    domDropdownContainer.innerHTML = '';
+                    if (responseObj.features && responseObj.features.length > 0) {
+                        domDropdownContainer.style.display = 'block';
+                        responseObj.features.forEach(nodeFeature => {
+                            const props = nodeFeature.properties;
+                            const formattedOutputLabel = `${props.name || ''}${props.street ? ', ' + props.street : ''}${props.city ? ', ' + props.city : ''}${props.state ? ', ' + props.state : ''}`;
+                            const elementRow = document.createElement('div');
+                            elementRow.className = 'autocomplete-item';
+                            elementRow.innerText = formattedOutputLabel;
+                            elementRow.addEventListener('click', () => {
+                                domInputElement.value = formattedOutputLabel;
+                                domDropdownContainer.style.display = 'none';
+                                executionSelectionCallback(nodeFeature.geometry.coordinates);
+                            });
+                            domDropdownContainer.appendChild(elementRow);
+                        });
+                    } else { domDropdownContainer.style.display = 'none'; }
+                } catch (err) { console.error(err); }
+            }, 300);
+        });
+        document.addEventListener('click', (event) => { if (event.target !== domInputElement) domDropdownContainer.style.display = 'none'; });
+    }
+
+    initializeGeocodingField(document.getElementById('input-start'), document.getElementById('drop-start'), (coords) => { originCoordinatesCache = coords; });
+    initializeGeocodingField(document.getElementById('input-end'), document.getElementById('drop-end'), (coords) => { terminalCoordinatesCache = coords; });
+
+    function injectNewWaypointInputField() {
+        incrementalStopCounter++;
+        const dynamicElementNodeId = `node-stop-id-${incrementalStopCounter}`;
+        const inputRowContainerWrapper = document.createElement('div');
+        inputRowContainerWrapper.className = 'location-input-row'; inputRowContainerWrapper.id = `${dynamicElementNodeId}-container-wrapper`; inputRowContainerWrapper.style.marginTop = '8px';
+        inputRowContainerWrapper.innerHTML = `
+            <div style="position: relative; flex: 1;">
+                <input type="text" class="waypoint-input-field" id="${dynamicElementNodeId}-input" placeholder="Search waypoint stop..." autocomplete="off">
+                <div class="autocomplete-dropdown" id="${dynamicElementNodeId}-dropdown"></div>
+            </div>
+            <button class="btn-circle" id="${dynamicElementNodeId}-btn-remove" style="color:#f56c6c;">-</button>
+        `;
+        document.getElementById('stops-container').appendChild(inputRowContainerWrapper);
+        initializeGeocodingField(document.getElementById(`${dynamicElementNodeId}-input`), document.getElementById(`${dynamicElementNodeId}-dropdown`), (coords) => { dynamicStopsGeocodingRegistry[dynamicElementNodeId] = coords; });
+        document.getElementById(`${dynamicElementNodeId}-btn-remove`).addEventListener('click', () => { document.getElementById(`${dynamicElementNodeId}-container-wrapper`).remove(); delete dynamicStopsGeocodingRegistry[dynamicElementNodeId]; });
+    }
+    document.getElementById('btn-add-stop-row').addEventListener('click', injectNewWaypointInputField);
+
+    async function executeDirectAddressStringQueryFallback(fallbackAddressString) {
+        if (!fallbackAddressString.trim()) return null;
+        const targetRequestStringUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(fallbackAddressString.trim())}&limit=1`;
+        try {
+            const dataResponse = await fetch(targetRequestStringUrl); const dataObj = await dataResponse.json();
+            return dataObj.features && dataObj.features.length > 0 ? dataObj.features[0].geometry.coordinates : null;
+        } catch (e) { return null; }
+    }
+
+    function parseHaversineDistanceKm(coordinatePairA, coordinatePairB) {
+        const earthRadiusPolarKm = 6371; 
+        const deltaLatitudeRad = (coordinatePairB[1] - coordinatePairA[1]) * Math.PI / 180; 
+        const deltaLongitudeRad = (coordinatePairB[0] - coordinatePairA[0]) * Math.PI / 180;
+        const variableA = Math.sin(deltaLatitudeRad / 2) * Math.sin(deltaLatitudeRad / 2) + Math.cos(coordinatePairA[1] * Math.PI / 180) * Math.cos(coordinatePairB[1] * Math.PI / 180) * Math.sin(deltaLongitudeRad / 2) * Math.sin(deltaLongitudeRad / 2);
+        return earthRadiusPolarKm * (2 * Math.atan2(Math.sqrt(variableA), Math.sqrt(1 - variableA)));
+    }
+
+    function locateCoordinatesAlongPathAtDistance(totalTargetDistanceCovered) {
+        if (totalTargetDistanceCovered <= 0) return { coord: calculatedLineCoordinates[0], bearing: 0, segmentIndex: 0 };
+        let runningAccumulatedDistanceTotal = 0;
+        for (let i = 0; i < calculatedLineCoordinates.length - 1; i++) {
+            const currentPositionNode = calculatedLineCoordinates[i]; const upcomingPositionNode = calculatedLineCoordinates[i + 1];
+            const currentSegmentDistanceDelta = parseHaversineDistanceKm(currentPositionNode, upcomingPositionNode);
+            
+            if (runningAccumulatedDistanceTotal + currentSegmentDistanceDelta >= totalTargetDistanceCovered) {
+                const innerSegmentInterpolationRatio = (totalTargetDistanceCovered - runningAccumulatedDistanceTotal) / currentSegmentDistanceDelta;
+                
+                let y = Math.sin((upcomingPositionNode[0] - currentPositionNode[0]) * Math.PI / 180) * Math.cos(upcomingPositionNode[1] * Math.PI / 180);
+                let x = Math.cos(currentPositionNode[1] * Math.PI / 180) * Math.sin(upcomingPositionNode[1] * Math.PI / 180) - Math.sin(currentPositionNode[1] * Math.PI / 180) * Math.cos(upcomingPositionNode[1] * Math.PI / 180) * Math.cos((upcomingPositionNode[0] - currentPositionNode[0]) * Math.PI / 180);
+                let dynamicTrackBearingDegrees = Math.atan2(y, x) * 180 / Math.PI;
+                
+                // Normalizes the track angle into standard mapping metrics
+                dynamicTrackBearingDegrees = (dynamicTrackBearingDegrees + 360) % 360;
+
+                return { 
+                    coord: [currentPositionNode[0] + (upcomingPositionNode[0] - currentPositionNode[0]) * innerSegmentInterpolationRatio, currentPositionNode[1] + (upcomingPositionNode[1] - currentPositionNode[1]) * innerSegmentInterpolationRatio], 
+                    bearing: dynamicTrackBearingDegrees, 
+                    segmentIndex: i 
+                };
+            }
+            runningAccumulatedDistanceTotal += currentSegmentDistanceDelta;
+        }
+        return { coord: calculatedLineCoordinates[calculatedLineCoordinates.length - 1], bearing: 0, segmentIndex: calculatedLineCoordinates.length - 1 };
+    }
+
+    function calculateMilestoneStopsDistanceSnapPoints(arrayCoordsList) {
+        intermediateMilestones = [];
+        arrayCoordsList.forEach(targetCoordinate => {
+            let matchedIndex = 0; let minObservedDistance = Infinity; let calculatedDistanceToMatchedIndex = 0; let runningPathDistanceCounter = 0;
+            for (let i = 0; i < calculatedLineCoordinates.length; i++) {
+                if (i > 0) runningPathDistanceCounter += parseHaversineDistanceKm(calculatedLineCoordinates[i - 1], calculatedLineCoordinates[i]);
+                let calculatedStepDistanceDelta = parseHaversineDistanceKm(calculatedLineCoordinates[i], targetCoordinate);
+                if (calculatedStepDistanceDelta < minObservedDistance) { minObservedDistance = calculatedStepDistanceDelta; matchedIndex = i; calculatedDistanceToMatchedIndex = runningPathDistanceCounter; }
+            }
+            intermediateMilestones.push({ triggerDistanceKm: calculatedDistanceToMatchedIndex, coords: calculatedLineCoordinates[matchedIndex], milestoneTriggered: false });
+        });
+    }
+
+    function drawCustomPinMapNodeElement(coordinatePair, outputSymbolStr) {
+        const domPinNodeElement = document.createElement('div');
+        domPinNodeElement.className = 'custom-pin-node'; domPinNodeElement.innerHTML = outputSymbolStr;
+        const newlyConstructedMarkerInstance = new maplibregl.Marker({ element: domPinNodeElement }).setLngLat(coordinatePair).addTo(map);
+        markersArray.push(newlyConstructedMarkerInstance);
+    }
+
+    function displayRouteLegBreakdownToClient(routeLegsArray, textLabelsArray) {
+        const domContainerElement = document.getElementById('legs-container');
+        domContainerElement.innerHTML = ''; 
+        routeLegsArray.forEach((legData, index) => {
+            const totalDistanceOutputKm = (legData.distance / 1000).toFixed(1);
+            const travelDurationMinutes = Math.round(legData.duration / 60);
+            const sourcePointStringLabel = textLabelsArray[index].split(',')[0];
+            const targetPointStringLabel = textLabelsArray[index + 1].split(',')[0];
+
+            const layoutCardElement = document.createElement('div');
+            layoutCardElement.className = `leg-card`;
+            layoutCardElement.innerHTML = `
+                <div class="leg-title">Leg ${index + 1}: ${sourcePointStringLabel} → ${targetPointStringLabel}</div>
+                <div class="leg-info">${travelDurationMinutes} mins • ${totalDistanceOutputKm} km</div>
+            `;
+            domContainerElement.appendChild(layoutCardElement);
+        });
+        document.getElementById('btn-animate').style.display = 'block';
+    }
+
+    function runAnimationStep() {
+        if (isSystemPaused || stopNodePauseActive) return; 
+
+        if (runDistanceAccumulator >= maxPathDistanceLimit) {
+            document.getElementById('odometer-val').innerText = maxPathDistanceLimit.toFixed(1);
+            drawCustomPinMapNodeElement(calculatedLineCoordinates[calculatedLineCoordinates.length - 1], '🏁'); 
+            document.getElementById('btn-pause').style.display = 'none';
+            document.getElementById('btn-animate').style.display = 'block';
+            cancelAnimationFrame(mainAnimationFrameId); mainAnimationFrameId = null;
+            return;
+        }
+
+        runDistanceAccumulator += (currentVelocityKps / 60);
+
+        for (let milestone of intermediateMilestones) {
+            if (!milestone.milestoneTriggered && runDistanceAccumulator >= milestone.triggerDistanceKm) {
+                milestone.milestoneTriggered = true; stopNodePauseActive = true;
+                runDistanceAccumulator = milestone.triggerDistanceKm; 
+                
+                if (mapVehicleMarkerInstance) mapVehicleMarkerInstance.setLngLat(milestone.coords);
+                drawCustomPinMapNodeElement(milestone.coords, '📍');
+                
+                const userDefinedDelayMs = (parseFloat(document.getElementById('input-delay').value) || 3) * 1000;
+                setTimeout(() => { stopNodePauseActive = false; runAnimationStep(); }, userDefinedDelayMs);
+                return; 
+            }
+        }
+
+        document.getElementById('odometer-val').innerText = Math.min(runDistanceAccumulator, maxPathDistanceLimit).toFixed(1);
+
+        const calculationStepOutputObj = locateCoordinatesAlongPathAtDistance(runDistanceAccumulator);
+        const dynamicPositionCoordinate = calculationStepOutputObj.coord;
+
+        if (mapVehicleMarkerInstance) {
+            mapVehicleMarkerInstance.setLngLat(dynamicPositionCoordinate);
+            updateVehicleSpriteFrame(calculationStepOutputObj.bearing);
+        }
+
+        map.getSource('trajectory-source-line').setData({
+            'type': 'Feature',
+            'geometry': { 'type': 'LineString', 'coordinates': calculatedLineCoordinates.slice(0, calculationStepOutputObj.segmentIndex + 1).concat([dynamicPositionCoordinate]) }
+        });
+
+        map.easeTo({ center: dynamicPositionCoordinate, zoom: mapCameraZoomTarget, duration: 0 });
+        mainAnimationFrameId = requestAnimationFrame(runAnimationStep);
+    }
+
+    document.getElementById('btn-search').addEventListener('click', async () => {
+        if (mainAnimationFrameId) { cancelAnimationFrame(mainAnimationFrameId); mainAnimationFrameId = null; }
+        document.getElementById('odometer').style.display = 'none';
+        document.getElementById('btn-pause').style.display = 'none';
+        isSystemPaused = false; stopNodePauseActive = false;
+        markersArray.forEach(markerElement => markerElement.remove()); markersArray = [];
+        
+        if (mapVehicleMarkerInstance) { mapVehicleMarkerInstance.remove(); mapVehicleMarkerInstance = null; }
+
+        const departureStringInputText = document.getElementById('input-start').value;
+        const terminalStringInputText = document.getElementById('input-end').value;
+
+        const originTargetCoords = originCoordinatesCache || await executeDirectAddressStringQueryFallback(departureStringInputText);
+        const destinationTargetCoords = terminalCoordinatesCache || await executeDirectAddressStringQueryFallback(terminalStringInputText);
+        if (!originTargetCoords || !destinationTargetCoords) { alert("Please input complete address descriptions."); return; }
+
+        let sequentialArrayCoordinatesList = [originTargetCoords];
+        let structuralLocationLabelsRegistry = [departureStringInputText.trim()];
+        let extractedStopNodesOnlyList = [];
+
+        const structuralDOMInputFieldsList = document.querySelectorAll('.waypoint-input-field');
+        for (let domInputField of structuralDOMInputFieldsList) {
+            const localReferenceId = domInputField.id.replace('-input', '');
+            const stopLabelStringText = domInputField.value.trim();
+            const matchingSpatialStopCoords = dynamicStopsGeocodingRegistry[localReferenceId] || await executeDirectAddressStringQueryFallback(stopLabelStringText);
+            if (matchingSpatialStopCoords) {
+                sequentialArrayCoordinatesList.push(matchingSpatialStopCoords);
+                structuralLocationLabelsRegistry.push(stopLabelStringText);
+                extractedStopNodesOnlyList.push(matchingSpatialStopCoords);
+            }
+        }
+        sequentialArrayCoordinatesList.push(destinationTargetCoords); structuralLocationLabelsRegistry.push(terminalStringInputText.trim());
+
+        const compiledCoordinateRoutingPathString = sequentialArrayCoordinatesList.map(coord => `${coord[0]},${coord[1]}`).join(';');
+        const targetNetworkRouteRequestUrl = `https://router.project-osrm.org/route/v1/driving/${compiledCoordinateRoutingPathString}?overview=full&geometries=geojson&steps=true`;
+        
+        try { 
+            const networkResponse = await fetch(targetNetworkRouteRequestUrl); 
+            const rootJSONRouteObject = await networkResponse.json();
+            if (!rootJSONRouteObject || !rootJSONRouteObject.routes || rootJSONRouteObject.routes.length === 0) return;
+
+            completeRouteGeoObject = rootJSONRouteObject.routes[0];
+            calculatedLineCoordinates = completeRouteGeoObject.geometry.coordinates;
+            calculateMilestoneStopsDistanceSnapPoints(extractedStopNodesOnlyList);
+
+            map.getSource('trajectory-source-line').setData({ 'type': 'Feature', 'geometry': { 'type': 'LineString', 'coordinates': calculatedLineCoordinates } });
+            displayRouteLegBreakdownToClient(completeRouteGeoObject.legs, structuralLocationLabelsRegistry);
+
+            const boundingBoxLimits = new maplibregl.LngLatBounds();
+            sequentialArrayCoordinatesList.forEach(coordinatePoint => boundingBoxLimits.extend(coordinatePoint));
+            map.fitBounds(boundingBoxLimits, { padding: 70, duration: 1000 });
+        } catch (error) { console.error(error); }
+    });
+
+    document.getElementById('btn-animate').addEventListener('click', () => {
+        if (!completeRouteGeoObject) return;
+        runDistanceAccumulator = 0; isSystemPaused = false; stopNodePauseActive = false;
+        intermediateMilestones.forEach(milestoneItem => milestoneItem.milestoneTriggered = false);
+        markersArray.forEach(markerItem => markerItem.remove()); markersArray = [];
+        
+        maxPathDistanceLimit = 0;
+        for (let i = 0; i < calculatedLineCoordinates.length - 1; i++) maxPathDistanceLimit += parseHaversineDistanceKm(calculatedLineCoordinates[i], calculatedLineCoordinates[i + 1]);
+
+        if (mapVehicleMarkerInstance) mapVehicleMarkerInstance.remove();
+        mapVehicleMarkerInstance = new maplibregl.Marker({ element: vehicleCanvasElement, rotationAlignment: 'map' })
+            .setLngLat(calculatedLineCoordinates[0])
+            .addTo(map);
+
+        const calculationStepOutputObj = locateCoordinatesAlongPathAtDistance(0);
+        updateVehicleSpriteFrame(calculationStepOutputObj.bearing);
+
+        document.getElementById('odometer').style.display = 'block';
+        document.getElementById('odometer-val').innerText = "0.0";
+        document.getElementById('btn-animate').style.display = 'none';
+        document.getElementById('btn-pause').style.display = 'block';
+        document.getElementById('btn-pause').innerText = "Pause Animation ⏸️";
+        
+        runAnimationStep();
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+        if (!isSystemPaused) {
+            isSystemPaused = true; document.getElementById('btn-pause').innerText = "Resume Journey ▶️"; document.getElementById('btn-pause').style.background = "#13ce66";
+        } else {
+            isSystemPaused = false; document.getElementById('btn-pause').innerText = "Pause Animation ⏸️"; document.getElementById('btn-pause').style.background = "#f7ba2a";
+            runAnimationStep();
+        }
+    });
+</script>
+</body>
+</html>
